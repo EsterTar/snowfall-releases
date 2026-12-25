@@ -1,0 +1,68 @@
+name: Snowfall 1.3
+on:
+  push:
+    branches: [release/snowfall-1.3]
+permissions: {}
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - name: Verify the original release and update the greeting
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --max-time 60 --retry 2 -o original.zip https://github.com/EsterTar/snowfall-releases/releases/download/v1.2/Snowfall-1.2.zip
+          echo '1d76918f04a02d77ec047da7fdd888aa508b91cebf9670d260d334033535d114  original.zip' | shasum -a 256 -c -
+          mkdir image
+          ditto -x -k original.zip image
+          cd image
+          codesign --verify --deep --strict --verbose=2 Snowfall.app
+          cd Snowfall.app/Contents
+          /usr/bin/python3 - <<'PY'
+          import json, pathlib, plistlib
+          greeting = pathlib.Path('Resources/greeting.json')
+          data = json.loads(greeting.read_text('utf-8'))
+          assert set(data) == {'title', 'text', 'signature'}
+          assert data['title'] == 'С наступающим Новым годом!'
+          data.update(text='', signature='')
+          greeting.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', 'utf-8')
+          info = pathlib.Path('Info.plist')
+          p = plistlib.loads(info.read_bytes())
+          for key in ('CFBundleVersion', 'CFBundleShortVersionString'):
+              assert p[key] == '1.2'
+              p[key] = '1.3'
+          info.write_bytes(plistlib.dumps(p))
+          PY
+      - name: Sign, package and check the mounted app
+        shell: bash
+        run: |
+          set -euo pipefail
+          codesign --force --sign - --timestamp=none image/Snowfall.app
+          ln -s /Applications image/Applications
+          dmg=Snowfall-1.3.dmg
+          hdiutil create -quiet -volname 'Snowfall 1.3' -srcfolder image -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+          mount="$RUNNER_TEMP/volume"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/Snowfall.app"
+          codesign --verify --deep --strict --all-architectures --verbose=2 "$app"
+          lipo -verify_arch x86_64 arm64 "$app/Contents/MacOS/Snowfall"
+          test "$(readlink "$mount/Applications")" = /Applications
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.3
+          cat "$app/Contents/Resources/greeting.json"
+          cp -R "$app" "$RUNNER_TEMP/Snowfall.app"
+          "$RUNNER_TEMP/Snowfall.app/Contents/MacOS/Snowfall" &
+          pid=$!
+          sleep 8
+          kill -0 "$pid"
+          kill -TERM "$pid"
+          wait "$pid" || test "$?" -eq 143
+          shasum -a 256 "$dmg"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Snowfall-1.3
+          path: Snowfall-1.3.dmg
+          if-no-files-found: error
+          retention-days: 7
