@@ -48,7 +48,7 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           app="$mount/Snowfall.app"
           codesign --verify --deep --strict --all-architectures --verbose=2 "$app"
-          lipo -verify_arch x86_64 arm64 "$app/Contents/MacOS/Snowfall"
+          lipo "$app/Contents/MacOS/Snowfall" -verify_arch x86_64 arm64
           test "$(readlink "$mount/Applications")" = /Applications
           test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.3
           cat "$app/Contents/Resources/greeting.json"
